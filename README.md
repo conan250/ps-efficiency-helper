@@ -68,6 +68,7 @@ rm -rf "/Applications/PS效率助手.app" ~/Library/LaunchAgents/local.chen.pshe
 | `Resources/Info.plist` | App 元信息（LSUIElement，无 Dock 图标） |
 | `Resources/AppIcon.icns` | 图标 |
 | `build.sh` / `install.sh` / `make-signing-cert.sh` | 编译 / 安装 / 证书脚本 |
+| `使用说明.md` | 面向使用者的中文说明 |
 
 日志：`~/Library/Logs/PSHelper.log`（每次拖动、每次触发图像大小都会记一行，方便排查）。
 

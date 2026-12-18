@@ -4,6 +4,10 @@
 
 <img src="Resources/icon-1024.png" width="140" alt="icon">
 
+## 下载
+
+**[⬇️ 下载最新版（Releases）](https://github.com/conan250/ps-efficiency-helper/releases/latest)**
+
 ## 功能
 
 | 操作（Mac） | 效果 | 对应 Windows 操作 |
@@ -31,25 +35,15 @@ Mac 的菜单栏也没有 Windows 那种「`Alt` + 首字母」逐层选菜单�
 
 ## 安装
 
-需要 macOS 13+ 和 Xcode 命令行工具（`xcode-select --install`）。
+1. 到 [Releases](https://github.com/conan250/ps-efficiency-helper/releases/latest) 下载最新的 `.zip`，解压得到 **PS效率助手.app**
+2. 把 App 拖进「应用程序」文件夹
+3. 首次打开会被 Gatekeeper 拦一次（App 没有做 Apple 公证）：右键点 App → 选择「打开」；或执行
 
-```bash
-git clone git@github.com:conan250/ps-efficiency-helper.git
-cd ps-efficiency-helper
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/PS效率助手.app"
+   ```
 
-# 1)（可选但推荐）生成本地自签名证书，之后升级不用重新授权
-./make-signing-cert.sh
-
-# 2) 编译
-./build.sh
-
-# 3) 安装到 /Applications 并开启开机自启
-./install.sh
-```
-
-安装后到 **系统设置 → 隐私与安全性 → 系统与 App 保护覆盖**（macOS 26 及更早版本叫「辅助功能」）里，把 **PS效率助手.app** 的开关打开。授权后 2 秒内自动生效，不用重启 Photoshop。
-
-> 用 `make-signing-cert.sh` 生成的证书签名的 App，签名要求是「标识 + 证书」，重新编译替换后授权依然有效；如果跳过这一步用 ad-hoc 签名，每次更新都要重新授权。
+4. 打开 **系统设置 → 隐私与安全性 → 系统与 App 保护覆盖**（macOS 26 及更早版本叫「辅助功能」），把 **PS效率助手** 的开关打开，2 秒内自动生效，不用重启 Photoshop
 
 ## 卸载
 
@@ -67,7 +61,6 @@ rm -rf "/Applications/PS效率助手.app" ~/Library/LaunchAgents/local.chen.pshe
 | `Source/PSHelper.swift` | 全部逻辑 |
 | `Resources/Info.plist` | App 元信息（LSUIElement，无 Dock 图标） |
 | `Resources/AppIcon.icns` | 图标 |
-| `build.sh` / `install.sh` / `make-signing-cert.sh` | 编译 / 安装 / 证书脚本 |
 | `使用说明.md` | 面向使用者的中文说明 |
 
 日志：`~/Library/Logs/PSHelper.log`（每次拖动、每次触发图像大小都会记一行，方便排查）。
@@ -75,8 +68,8 @@ rm -rf "/Applications/PS效率助手.app" ~/Library/LaunchAgents/local.chen.pshe
 ## 已知限制
 
 - 只在 Photoshop（`com.adobe.Photoshop`）前台生效，其他 Adobe 软件不处理。
-- 需要辅助功能（Accessibility）权限，因为要把改写后的键鼠事件投递回系统。
-- 用本地证书签名，未经 Apple 公证，只适合自己编译自己用。
+- 需要「系统与 App 保护覆盖」（辅助功能）权限，因为要把改写后的键鼠事件投递回系统。
+- 用本地证书签名，未经 Apple 公证，首次打开需要手动放行一次。
 
 ## License
 

@@ -2,6 +2,7 @@
 // 1) 在 Photoshop 中把「按住 Option(⌥) + 右键拖动」转换成「Control + Option + 左键拖动」，
 //    复刻 Windows 版 Photoshop 里 Alt + 右键左右调画笔大小、上下调画笔硬度的操作。
 // 2) 把 Windows 的 Alt+I+I（图像大小）转换成 Mac 的 ⌥⌘I。
+// 3) 把 Windows 的 Alt+S → M → C/S/E（选择 > 修改 > 收缩/平滑/扩展）映射到 Photoshop 的同一菜单命令。
 //
 // 仅在 Photoshop 位于前台时生效，其他应用不受影响。
 
@@ -14,7 +15,12 @@ let PHOTOSHOP_BUNDLE_ID = "com.adobe.Photoshop"
 let MARKER: Int64 = 0x50534252 // 'PSBR' 用于标记本程序合成的事件，避免被自己再次拦截
 let CONTROL_KEY_CODE: CGKeyCode = 59 // 左 Control
 let KEY_I: CGKeyCode = 34            // I 键（ANSI 键盘）
+let KEY_S: CGKeyCode = 1             // S 键
+let KEY_M: CGKeyCode = 46            // M 键（Windows 菜单里的 修改(M)，可选）
+let KEY_C: CGKeyCode = 8             // C 键（收缩 Contract）
+let KEY_E: CGKeyCode = 14            // E 键（扩展 Expand）
 let OPTION_I_WINDOW: CFTimeInterval = 0.6 // 两次按 I 的最大间隔
+let MENU_SEQ_WINDOW: CFTimeInterval = 1.5 // Alt+S 之后等待菜单字母的最大间隔
 
 let logURL = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/PSHelper.log")
 
@@ -47,6 +53,15 @@ var eventTap: CFMachPort?
 // Alt+I+I → ⌥⌘I 的状态
 var optionIPending = false
 var lastOptionITime: CFTimeInterval = 0
+
+// Alt+S → M? → C/S/E（选择 > 修改）的状态
+enum ModifySequence {
+    case idle
+    case afterOptionS   // 已按下 ⌥S，等待 M / C / S / E
+    case afterOptionSM  // 已按下 ⌥S 再按 M，等待 C / S / E
+}
+var modifySeq: ModifySequence = .idle
+var modifySeqTime: CFTimeInterval = 0
 
 // MARK: - 事件发送
 
@@ -86,6 +101,94 @@ func sendImageSizeShortcut() {
     }
 }
 
+// MARK: - 选择 > 修改 菜单命令
+
+func axAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+    return result == .success ? value : nil
+}
+
+func axChildren(_ element: AXUIElement) -> [AXUIElement] {
+    return (axAttribute(element, kAXChildrenAttribute as String) as? [AXUIElement]) ?? []
+}
+
+func axTitle(_ element: AXUIElement) -> String {
+    return (axAttribute(element, kAXTitleAttribute as String) as? String) ?? ""
+}
+
+// 通过辅助功能接口直接按菜单项（与手动点菜单等效），兼容中文/英文界面
+func pressSelectModifyMenuItem(_ command: String) -> Bool {
+    guard let photoshop = NSRunningApplication.runningApplications(withBundleIdentifier: PHOTOSHOP_BUNDLE_ID).first else {
+        log("未找到正在运行的 Photoshop")
+        return false
+    }
+
+    let appElement = AXUIElementCreateApplication(photoshop.processIdentifier)
+    guard let barRef = axAttribute(appElement, kAXMenuBarAttribute as String) else {
+        log("读取 Photoshop 菜单栏失败")
+        return false
+    }
+    let menuBar = unsafeBitCast(barRef, to: AXUIElement.self)
+
+    for barItem in axChildren(menuBar) {
+        let barTitle = axTitle(barItem)
+        guard barTitle.hasPrefix("选择") || barTitle.hasPrefix("Select") else { continue }
+
+        for menu in axChildren(barItem) {
+            for modifyItem in axChildren(menu) {
+                let modifyTitle = axTitle(modifyItem)
+                guard modifyTitle.contains("修改") || modifyTitle.contains("Modify") else { continue }
+
+                for submenu in axChildren(modifyItem) {
+                    for item in axChildren(submenu) {
+                        let title = axTitle(item)
+                        let lowered = title.lowercased()
+                        let matched: Bool
+                        switch command {
+                        case "contract": matched = title.hasPrefix("收缩") || lowered.contains("contract")
+                        case "smooth":   matched = title.hasPrefix("平滑") || lowered.contains("smooth")
+                        case "expand":   matched = title.hasPrefix("扩展") || lowered.contains("expand")
+                        default:         matched = false
+                        }
+                        if matched {
+                            let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
+                            if result == .success {
+                                log("触发菜单：\(title)")
+                                return true
+                            }
+                            log("按菜单项失败：\(title) err=\(result.rawValue)")
+                            return false
+                        }
+                    }
+                }
+            }
+        }
+    }
+    log("未找到 Photoshop 的菜单项：\(command)")
+    return false
+}
+
+func sendModifyMenuCommand(_ command: String) {
+    if pressSelectModifyMenuItem(command) { return }
+
+    // 兜底：用 Photoshop 自带的快捷键（收缩 Shift+F2、平滑 Shift+F3、扩展 Shift+F4）
+    let functionKey: CGKeyCode
+    switch command {
+    case "contract": functionKey = 120 // F2
+    case "smooth":   functionKey = 99  // F3
+    case "expand":   functionKey = 118 // F4
+    default: return
+    }
+    for isDown in [true, false] {
+        if let event = CGEvent(keyboardEventSource: nil, virtualKey: functionKey, keyDown: isDown) {
+            event.flags = [.maskShift, .maskSecondaryFn]
+            post(event)
+        }
+    }
+    log("已改用快捷键触发菜单命令：\(command)")
+}
+
 // MARK: - 事件回调
 
 let callback: CGEventTapCallBack = { _, type, event, _ in
@@ -107,17 +210,64 @@ let callback: CGEventTapCallBack = { _, type, event, _ in
     switch type {
 
     case .keyDown:
-        // 只在 Photoshop 前台、且没有带 Command / Control / Shift 时处理
-        guard CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode)) == KEY_I,
-              NSWorkspace.shared.frontmostApplication?.bundleIdentifier == PHOTOSHOP_BUNDLE_ID,
-              !event.flags.contains(.maskCommand),
-              !event.flags.contains(.maskControl),
-              !event.flags.contains(.maskShift),
-              event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else {
+        let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+        let flags = event.flags
+        let now = CACurrentMediaTime()
+        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+
+        // 以下快捷键只在 Photoshop 前台时处理
+        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == PHOTOSHOP_BUNDLE_ID else {
+            modifySeq = .idle
+            optionIPending = false
             return Unmanaged.passUnretained(event)
         }
 
-        let now = CACurrentMediaTime()
+        // ---- 选择 > 修改：⌥S →（可选 M）→ C / S / E ----
+        if modifySeq != .idle {
+            if now - modifySeqTime <= MENU_SEQ_WINDOW, !isRepeat,
+               !flags.contains(.maskCommand), !flags.contains(.maskControl), !flags.contains(.maskShift) {
+                // Windows 菜单里的「修改(M)」可以按也可以跳过
+                if modifySeq == .afterOptionS && keyCode == KEY_M {
+                    modifySeq = .afterOptionSM
+                    modifySeqTime = now
+                    return nil
+                }
+
+                let command: String?
+                switch keyCode {
+                case KEY_C: command = "contract"
+                case KEY_S: command = "smooth"
+                case KEY_E: command = "expand"
+                default: command = nil
+                }
+                if let command = command {
+                    modifySeq = .idle
+                    // 菜单接口调用可能稍耗时，放到下一轮主循环，避免卡住事件回调
+                    DispatchQueue.main.async {
+                        sendModifyMenuCommand(command)
+                    }
+                    return nil
+                }
+            }
+            modifySeq = .idle
+        }
+
+        // 第一次按下 ⌥S：先吞掉，等待后续的菜单字母
+        if keyCode == KEY_S, flags.contains(.maskAlternate), !isRepeat,
+           !flags.contains(.maskCommand), !flags.contains(.maskControl), !flags.contains(.maskShift) {
+            modifySeq = .afterOptionS
+            modifySeqTime = now
+            return nil
+        }
+
+        // ---- 图像大小：⌥I 再按一下 I → ⌥⌘I ----
+        guard keyCode == KEY_I,
+              !flags.contains(.maskCommand),
+              !flags.contains(.maskControl),
+              !flags.contains(.maskShift),
+              !isRepeat else {
+            return Unmanaged.passUnretained(event)
+        }
 
         // 第二次按 I：触发 ⌥⌘I（图像大小）
         if optionIPending, now - lastOptionITime <= OPTION_I_WINDOW {
@@ -128,7 +278,7 @@ let callback: CGEventTapCallBack = { _, type, event, _ in
         }
 
         // 第一次按下时带着 Option：吞掉这个 ⌥I，等待第二下
-        if event.flags.contains(.maskAlternate) {
+        if flags.contains(.maskAlternate) {
             optionIPending = true
             lastOptionITime = now
             return nil
